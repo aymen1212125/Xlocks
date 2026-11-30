@@ -1,0 +1,40 @@
+# Domains that are never TLS-intercepted (subdomains included).
+# Add your own with:  xlocks bypass example.com
+# --- OS and software updates
+windowsupdate.com
+update.microsoft.com
+delivery.mp.microsoft.com
+login.microsoftonline.com
+login.live.com
+apple.com
+icloud.com
+mzstatic.com
+googleapis.com
+gvt1.com
+android.com
+accounts.google.com
+ubuntu.com
+debian.org
+pypi.org
+files.pythonhosted.org
+registry.npmjs.org
+docker.io
+# --- Payments and banking
+paypal.com
+stripe.com
+visa.com
+mastercard.com
+wise.com
+revolut.com
+poste.dz
+bna.dz
+cpa-bank.dz
+badr-bank.dz
+bea.dz
+satim.dz
+# --- Certificate-pinned apps
+whatsapp.net
+whatsapp.com
+signal.org
+dropbox.com
+zoom.us

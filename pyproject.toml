@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "xlocks"
+version = "0.1.0"
+description = "Local DNS sinkhole and HTTPS inspection content filter"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["starlette>=0.40", "uvicorn>=0.30"]
+
+[project.optional-dependencies]
+# mitmproxy itself requires Python 3.12+
+proxy = ["mitmproxy>=11; python_version >= '3.12'"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+xlocks = "xlocks.cli.main:main"
+
+[tool.setuptools.packages.find]
+include = ["xlocks*"]
+
+[tool.setuptools.package-data]
+xlocks = ["core/bypass.txt", "web/static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

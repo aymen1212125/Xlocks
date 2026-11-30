@@ -1,0 +1,6 @@
+.git
+.venv
+ca-export
+data
+tests
+**/__pycache__

@@ -1,0 +1,22 @@
+# Copy to ~/.xlocks/config.toml. Every key can also be set as XLOCKS_<KEY>.
+dns_host = "127.0.0.1"
+dns_port = 5300
+block_mode = "zero_ip"        # or "nxdomain"
+
+proxy_enabled = true
+proxy_host = "127.0.0.1"
+proxy_port = 8080
+proxy_mode = "regular"        # "transparent" only on a Linux gateway
+
+web_host = "127.0.0.1"
+web_port = 8787
+web_allowed_hosts = ["127.0.0.1", "localhost"]
+
+learn_scope = "host"          # "root" blocks the whole registrable domain
+allow_ttl = 86400
+block_ttl = 0                 # 0 = learned blocks are permanent
+
+# Only used after you select the Ollama classifier
+ollama_url = "http://127.0.0.1:11434"
+ollama_model = "qwen2.5:1.5b"
+ollama_timeout = 20.0

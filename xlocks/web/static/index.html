@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Xlocks Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Xlocks</h1>
+      <p id="summary" class="muted">Connecting…</p>
+    </div>
+    <div class="protect">
+      <button id="toggle" role="switch" aria-checked="false" aria-label="Protection"><span></span></button>
+      <strong id="state">…</strong>
+      <button id="pause" class="plain">Pause 15 min</button>
+    </div>
+  </header>
+
+  <p id="error" role="alert" hidden></p>
+
+  <form id="login" hidden>
+    <label for="token">Admin token (run <code>xlocks dashboard-url</code>)</label>
+    <input id="token" type="password" autocomplete="off" required>
+    <button>Sign in</button>
+  </form>
+
+  <section class="settings">
+    <label>Block threshold <output id="thresholdValue"></output>
+      <input id="threshold" type="range" min="0.5" max="0.99" step="0.01">
+    </label>
+    <label>Classifier
+      <select id="backend"></select>
+    </label>
+  </section>
+
+  <section>
+    <h2>Live feed</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Time</th><th>Domain</th><th>Verdict</th><th>Score</th><th>Latency</th><th>Source</th><th></th></tr></thead>
+        <tbody id="events"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>Rules</h2>
+    <form id="ruleForm">
+      <input id="ruleDomain" placeholder="example.com" aria-label="Domain" required>
+      <select id="ruleAction" aria-label="Action">
+        <option value="BLOCK">Block</option>
+        <option value="ALLOW">Allow</option>
+        <option value="BYPASS">Bypass (never decrypt)</option>
+      </select>
+      <button>Add rule</button>
+    </form>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Domain</th><th>Action</th><th>Origin</th><th></th></tr></thead>
+        <tbody id="rules"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

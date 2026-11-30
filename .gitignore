@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+ca-export/
+certs/
+data/
+*.db
+*.db-*
+admin_token
+*.log
+config.toml
+*.pem
+*.p12
+*.cer
+*.crt
