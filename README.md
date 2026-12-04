@@ -184,8 +184,25 @@ xlocks classifier ollama --threshold 0.85      # or: llamacpp (llama-server on p
 xlocks classifier heuristic                    # back to the built-in scorer
 ```
 Obvious keyword hits are still blocked without asking the model; if the model is down, the keyword scorer answers.
-The LLM reads text only. An optional server-side scanner that also looks at images exists (`dns_scan = true`,
-needs `torch`, `timm`, `pillow`), but it is off by default and not part of this design.
+The LLM reads text only; pictures are checked separately (next section).
+
+### Image inspection (free local model)
+The proxy checks images as pages load, with [Marqo/nsfw-image-detection-384](https://huggingface.co/Marqo/nsfw-image-detection-384)
+(Apache-2.0, 5.6 million parameters, about 25 MB), downloaded once from Hugging Face and run on the server's CPU.
+```bash
+./setup.sh --with-images                 # installs CPU torch + timm + pillow (a few hundred MB)
+xlocks scan-image some-photo.jpg         # first run downloads the model; prints the NSFW score
+xlocks status                            # "images: on" once the packages are present
+```
+How it works: each image of 4 KB to 3 MB on an uninspected (unknown) site is scored. At or above the threshold it
+is replaced by a grey "Image hidden by Xlocks" tile. When 3 images (and at least a quarter of that page's images)
+are flagged, or 2 images average 95%, the site is blocked and remembered. On shared platforms (Reddit etc.) images
+are hidden but the site is never blocked. Images are attributed to the page by the `Referer` header, which browsers
+set. It is **not** applied to sites already judged safe.
+Not covered: video (nothing looks inside it), images drawn by scripts, CSS backgrounds or pages the browser caches,
+and the first images of a page are already shown when the verdict arrives. The model's accuracy has not been
+measured by me; expect both misses and false alarms, and tune with the threshold slider.
+The older `dns_scan = true` option (server-side fetching at DNS time) is off by default and not part of this design.
 
 ## More on LANs
 
@@ -276,8 +293,8 @@ host that later changes is not re-checked until then.
 - Encrypted DNS (browser "Secure DNS", Android "Private DNS") skips the DNS layer. Disable it on managed
   devices. Xlocks only signals Firefox to turn off its *automatic* DoH.
 - In proxy mode, the proxy machine's own resolver looks up sites.
-- Only top-level HTML pages from GET requests are analysed. Content loaded later by JavaScript, images,
-  video, non-2xx pages and responses over 10 MB are not.
+- Text analysis covers top-level HTML pages from GET requests only. Images are checked if the image model is
+  installed; video is never inspected. Non-2xx pages and responses over 10 MB are not analysed.
 - Search results and feeds on shared platforms can contain adult content that goes undetected.
   Turn on SafeSearch too.
 - Malware and phishing protection comes from the malware blocklist. The heuristic does not detect them.

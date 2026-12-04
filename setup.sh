@@ -17,6 +17,12 @@ fi
 .venv/bin/pip install --upgrade pip
 .venv/bin/pip install -e ".[proxy,dev]"
 
+if [[ "${1:-}" == "--with-images" ]]; then
+  # CPU-only torch (the default PyPI build pulls gigabytes of GPU libraries)
+  .venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
+  .venv/bin/pip install -e ".[images]"
+fi
+
 .venv/bin/xlocks update-lists || echo "Some lists failed to download; retry with: .venv/bin/xlocks update-lists"
 
 cat <<'MSG'

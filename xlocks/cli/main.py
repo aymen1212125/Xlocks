@@ -29,6 +29,8 @@ def build_parser() -> argparse.ArgumentParser:
     scan = sub.add_parser("scan", help="classify a saved HTML file (no network needed)")
     scan.add_argument("file", type=Path)
     scan.add_argument("--url", default="https://example.test/")
+    image = sub.add_parser("scan-image", help="score one image file with the local image model")
+    image.add_argument("file", type=Path)
     site = sub.add_parser("scan-site", help="fetch and judge a live site (stores nothing)")
     site.add_argument("domain")
     update = sub.add_parser("update-lists", help="download blocklists")
@@ -53,8 +55,8 @@ def _status(config: Config, store: Store) -> None:
     print(f"classifier : {store.backend()} (threshold {store.threshold():.2f})")
     from xlocks.scanner.images import load_image_classifier
 
-    print(f"site scan  : {'on' if config.dns_scan else 'off'} "
-          f"(images: {'ready to load' if load_image_classifier(config) else 'off, text only'})")
+    print(f"images     : {'on (model loads at start)' if load_image_classifier(config) else 'OFF, text only (./setup.sh --with-images)'}")
+    print(f"site scan  : {'on' if config.dns_scan else 'off'}")
     print(f"mitmproxy  : {'installed' if runner.proxy_available() else 'NOT installed'}")
     counts = store.list_counts()
     print("blocklists : " + (", ".join(f"{k}={v}" for k, v in counts.items())
@@ -138,6 +140,18 @@ def run(args: argparse.Namespace) -> int:
             print(f"{'BLOCK' if would_block else 'ALLOW'}  score={verdict.confidence:.2f}  "
                   f"category={verdict.category}  backend={verdict.backend}"
                   f"{' (fallback)' if verdict.degraded else ''}\n{verdict.reason}")
+        elif args.command == "scan-image":
+            from xlocks.scanner.images import load_image_classifier
+
+            model = load_image_classifier(config)
+            if model is None:
+                raise RuntimeError("image packages missing: run ./setup.sh --with-images")
+            print("loading image model (first run downloads about 25 MB)...")
+            score = model.score([args.file.read_bytes()])[0]
+            if score is None:
+                raise ValueError("could not read that file as an image")
+            verdict = "HIDE" if score >= store.threshold() else "SHOW"
+            print(f"{verdict}  NSFW score={score:.3f}  (threshold {store.threshold():.2f})")
         elif args.command == "scan-site":
             from xlocks.dns.upstream import Forwarder
             from xlocks.scanner.service import build_scanner

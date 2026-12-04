@@ -284,3 +284,77 @@ def test_image_classifier_is_off_when_packages_are_missing(monkeypatch):
     assert load_image_classifier(Config(image_backend="none")) is None
     monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
     assert load_image_classifier(Config(image_backend="auto")) is None
+
+
+# ---- image inspection in the proxy
+class ScoreByName:
+    name = "fake"
+
+    def __init__(self, score):
+        self.value = score
+
+    def warm(self):
+        pass
+
+    def score(self, blobs):
+        return [self.value] * len(blobs)
+
+
+def gate_for(config, store, score):
+    from xlocks.proxy.imagegate import ImageGate
+    return ImageGate(config, store, ScoreByName(score))
+
+
+def look(gate, page, n, host_url="https://cdn.test/{}.jpg"):
+    return [asyncio.run(gate.inspect(page, host_url.format(i), bytes([i]) * 5000)) for i in range(n)]
+
+
+def test_gate_decides_which_images_to_look_at(config, store):
+    gate = gate_for(config, store, 0.99)
+    assert gate.wants("cdn.test", "https://www.page.test/a", "image/jpeg", 50000) == "www.page.test"
+    assert gate.wants("cdn.test", "", "image/png", None) == "cdn.test"
+    assert gate.wants("cdn.test", "", "image/svg+xml", 9000) is None
+    assert gate.wants("cdn.test", "", "image/jpeg", 100) is None
+    assert gate.wants("cdn.test", "", "text/html", 9000) is None
+    store.set_rule("www.page.test", "ALLOW")
+    assert gate.wants("cdn.test", "https://www.page.test/", "image/jpeg", 9000) is None
+    store.set_mode("OFF")
+    assert gate.wants("cdn.test", "", "image/jpeg", 9000) is None
+
+
+def test_flagged_images_are_hidden_and_the_site_is_learned(config, store):
+    gate = gate_for(config, store, 0.90)
+    assert look(gate, "www.bad.test", 2) == [True, True]
+    assert store.decide("bad.test").action == "UNKNOWN"  # two moderate hits are not enough
+    assert look(gate, "www.bad.test", 3)[2] is True
+    assert store.decide("bad.test").source == "learned"
+    assert any(e["kind"] == "image" for e in store.events())
+
+
+def test_two_near_certain_images_are_enough(config, store):
+    assert all(look(gate_for(config, store, 0.97), "www.sure.test", 2))
+    assert store.decide("sure.test").action == "BLOCK"
+
+
+def test_safe_unreadable_and_tiny_images_pass(config, store):
+    assert look(gate_for(config, store, 0.05), "ok.test", 5) == [False] * 5
+    assert look(gate_for(config, store, None), "ok.test", 2) == [False] * 2
+    assert not asyncio.run(gate_for(config, store, 0.99).inspect("ok.test", "u", b"tiny"))
+    assert store.decide("ok.test").action == "UNKNOWN"
+
+
+def test_shared_platform_hides_images_but_is_never_blocked(config, store):
+    gate = gate_for(config, store, 0.99)
+    assert all(look(gate, "www.reddit.com", 6))
+    assert store.decide("www.reddit.com").action == "UNKNOWN"
+
+
+def test_broken_classifier_lets_images_through(config, store):
+    class Broken:
+        name = "broken"
+
+        def score(self, blobs):
+            raise RuntimeError("model crashed")
+
+    from xlocks.proxy.imagegate import ImageGate
+    assert not asyncio.run(ImageGate(config, store, Broken()).inspect("a.test", "u", b"x" * 5000))

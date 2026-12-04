@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 
 from mitmproxy import http, tls
 
@@ -11,7 +12,9 @@ from xlocks.core.config import load_config
 from xlocks.core.logs import setup_logging
 from xlocks.core.store import Store
 from xlocks.proxy import blockpage, guard
+from xlocks.proxy.imagegate import PLACEHOLDER, ImageGate
 from xlocks.proxy.inspector import Block, Inspector, identify
+from xlocks.scanner.images import load_image_classifier
 
 log = logging.getLogger("xlocks.proxy.addon")
 
@@ -27,8 +30,9 @@ def _block_response(block: Block) -> http.Response:
 
 
 class XlocksAddon:
-    def __init__(self, inspector: Inspector) -> None:
+    def __init__(self, inspector: Inspector, gate: ImageGate | None = None) -> None:
         self.inspector = inspector
+        self.gate = gate
         self.config = inspector.config
 
     def _identify(self, flow: http.HTTPFlow) -> tuple[str, bool] | None:
@@ -76,11 +80,28 @@ class XlocksAddon:
 
     def responseheaders(self, flow: http.HTTPFlow) -> None:
         flow.response.headers.pop("alt-svc", None)  # do not advertise HTTP/3 (QUIC)
-        if "html" not in flow.response.headers.get("content-type", "").lower():
+        if "html" in flow.response.headers.get("content-type", "").lower():
+            return
+        if self._image_page(flow) is None:
             flow.response.stream = True  # never buffer media or downloads in memory
+
+    def _image_page(self, flow: http.HTTPFlow) -> str | None:
+        if self.gate is None or flow.request.method != "GET" or flow.response.status_code != 200:
+            return None
+        length = flow.response.headers.get("content-length", "")
+        return self.gate.wants(
+            flow.request.pretty_host, flow.request.headers.get("referer", ""),
+            flow.response.headers.get("content-type", ""),
+            int(length) if length.isdigit() else None)
 
     async def response(self, flow: http.HTTPFlow) -> None:
         try:
+            if (page := self._image_page(flow)) and not flow.response.stream:
+                if await self.gate.inspect(page, flow.request.pretty_url,
+                                           flow.response.content or b"", _client(flow)):
+                    flow.response = http.Response.make(200, PLACEHOLDER, {
+                        "Content-Type": "image/svg+xml", "Cache-Control": "no-store"})
+                return
             request = flow.request
             identity = self._identify(flow)
             if identity is None:
@@ -102,10 +123,36 @@ class XlocksAddon:
             log.exception("inspection failed; page passed through")
 
 
+class _Unavailable:
+    """Stands in for an image model that failed to load: nothing is scored."""
+
+    name = "unavailable"
+
+    def warm(self) -> None:
+        pass
+
+    def score(self, blobs: list[bytes]) -> list[float | None]:
+        return [None] * len(blobs)
+
+
 def _build() -> XlocksAddon:
     setup_logging()
     config = load_config()
-    return XlocksAddon(Inspector(config, Store(config)))
+    store = Store(config)
+    gate = None
+    if classifier := load_image_classifier(config):
+        gate = ImageGate(config, store, classifier)
+
+        def warm() -> None:  # download and load the model now, not on the first image
+            try:
+                classifier.warm()
+                log.info("image model ready")
+            except Exception as exc:
+                log.warning("image model could not be loaded (%s); images are not checked", exc)
+                gate.classifier = _Unavailable()
+
+        threading.Thread(target=warm, daemon=True).start()
+    return XlocksAddon(Inspector(config, store), gate)
 
 
 addons = [_build()]
