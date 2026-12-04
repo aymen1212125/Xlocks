@@ -19,7 +19,7 @@ fi
 
 if [[ "${1:-}" == "--with-images" ]]; then
   # CPU-only torch (the default PyPI build pulls gigabytes of GPU libraries)
-  .venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
+  .venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
   .venv/bin/pip install -e ".[images]"
 fi
 
