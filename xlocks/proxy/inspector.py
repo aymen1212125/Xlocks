@@ -7,15 +7,17 @@ import logging
 import sqlite3
 import time
 from dataclasses import dataclass
+from urllib.parse import unquote_plus
 
 from xlocks.classifier.engine import Engine
 from xlocks.core import domains
 from xlocks.core.config import Config
 from xlocks.core.store import Store
-from xlocks.proxy.extractor import extract
+from xlocks.proxy.extractor import PageSignals, extract
 
 log = logging.getLogger("xlocks.proxy")
 
+URL_MIN_LENGTH = 8
 MIN_CACHEABLE_TEXT = 200  # do not whitelist a host based on a near-empty page
 SAFE_CEILING = 0.30
 DEGRADED_ALLOW_TTL = 300
@@ -91,6 +93,29 @@ class Inspector:
                              confidence=decision.confidence, client=client)
         return Block(host, decision.reason, decision.confidence)
 
+    def check_url(self, raw_host: str, path_query: str, client: str = "") -> Block | None:
+        """Best-effort look at the request path and query before anything is fetched.
+
+        Only explicit words count (two or more strong terms). Opaque IDs, hashes and short
+        paths carry no words and pass. Blocks this request only; nothing is learned from a URL.
+        """
+        host = _host(raw_host)
+        if host is None or self.store.mode() != "ON":
+            return None
+        if self.store.decide(host).action != "UNKNOWN":
+            return None
+        text = unquote_plus(path_query)[:300]
+        if len(text) < URL_MIN_LENGTH:
+            return None
+        # The words are scored like a page title, because a URL is all we have at this point.
+        verdict = self.engine.heuristic.classify(PageSignals(domain=host, title=text))
+        if not (verdict.is_nsfw and verdict.confidence >= self.store.threshold()):
+            return None
+        reason = f"URL words: {verdict.reason}"
+        self.store.log_event("url", host, "BLOCK", reason=reason,
+                             confidence=verdict.confidence, client=client)
+        return Block(host, reason, verdict.confidence)
+
     def wants_response(self, raw_host: str, method: str, status: int,
                        content_type: str, fetch_dest: str = "") -> bool:
         host = _host(raw_host)
@@ -136,7 +161,7 @@ class Inspector:
 
         # The two backends report confidence differently: the LLM's is "how sure of is_nsfw".
         clearly_safe = not verdict.is_nsfw and (
-            verdict.backend == "ollama" or verdict.confidence < SAFE_CEILING)
+            verdict.backend != "heuristic" or verdict.confidence < SAFE_CEILING)
         if (trusted and clearly_safe and status == 200 and len(page.text) >= MIN_CACHEABLE_TEXT
                 and not domains.is_shared_platform(host)):
             ttl = DEGRADED_ALLOW_TTL if verdict.degraded else self.config.allow_ttl

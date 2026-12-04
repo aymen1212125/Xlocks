@@ -29,11 +29,17 @@ def build_parser() -> argparse.ArgumentParser:
     scan = sub.add_parser("scan", help="classify a saved HTML file (no network needed)")
     scan.add_argument("file", type=Path)
     scan.add_argument("--url", default="https://example.test/")
+    site = sub.add_parser("scan-site", help="fetch and judge a live site (stores nothing)")
+    site.add_argument("domain")
     update = sub.add_parser("update-lists", help="download blocklists")
     update.add_argument("--file", type=Path, help="import a local hosts/domain file instead")
     update.add_argument("--name", default="custom", help="list name for --file")
     export = sub.add_parser("export-ca", help="export the public root certificate")
     export.add_argument("--out", type=Path, default=Path("ca-export"))
+    sub.add_parser("init-ca", help="generate the root CA without starting the proxy")
+    classifier = sub.add_parser("classifier", help="choose the classifier and threshold")
+    classifier.add_argument("backend", nargs="?", choices=["heuristic", "ollama", "llamacpp"])
+    classifier.add_argument("--threshold", type=float)
     sub.add_parser("dashboard-url", help="print the dashboard sign-in link (keep it private)")
     return parser
 
@@ -45,6 +51,10 @@ def _status(config: Config, store: Store) -> None:
     print(f"service    : {'running (pid %d)' % pid if pid else 'not running'}")
     print(f"protection : {store.mode()}")
     print(f"classifier : {store.backend()} (threshold {store.threshold():.2f})")
+    from xlocks.scanner.images import load_image_classifier
+
+    print(f"site scan  : {'on' if config.dns_scan else 'off'} "
+          f"(images: {'ready to load' if load_image_classifier(config) else 'off, text only'})")
     print(f"mitmproxy  : {'installed' if runner.proxy_available() else 'NOT installed'}")
     counts = store.list_counts()
     print("blocklists : " + (", ".join(f"{k}={v}" for k, v in counts.items())
@@ -79,6 +89,11 @@ def run(args: argparse.Namespace) -> int:
 
         print(runner.dashboard_url(config))
         return 0
+    if args.command == "init-ca":
+        from xlocks.cli import ca
+
+        print(ca.generate(config))
+        return 0
     if args.command == "export-ca":
         from xlocks.cli import ca
 
@@ -94,6 +109,12 @@ def run(args: argparse.Namespace) -> int:
             mode = args.mode or ("off" if store.mode() == "ON" else "on")
             store.set_mode(mode, args.minutes)
             print(f"protection: {store.mode()}")
+        elif args.command == "classifier":
+            if args.backend:
+                store.set_backend(args.backend)
+            if args.threshold is not None:
+                store.set_threshold(args.threshold)
+            print(f"classifier: {store.backend()} (threshold {store.threshold():.2f})")
         elif args.command in {"allow", "block", "bypass"}:
             name = store.set_rule(args.domain, args.command)
             print(f"{args.command.upper()} {name}")
@@ -117,6 +138,18 @@ def run(args: argparse.Namespace) -> int:
             print(f"{'BLOCK' if would_block else 'ALLOW'}  score={verdict.confidence:.2f}  "
                   f"category={verdict.category}  backend={verdict.backend}"
                   f"{' (fallback)' if verdict.degraded else ''}\n{verdict.reason}")
+        elif args.command == "scan-site":
+            from xlocks.dns.upstream import Forwarder
+            from xlocks.scanner.service import build_scanner
+
+            scanner = build_scanner(config, store, Forwarder(config.upstreams,
+                                                             config.upstream_timeout))
+            if scanner.images:
+                print("loading image model (first run downloads it)...")
+                scanner.images.warm()
+            result = scanner.scan_sync(domains.normalize(args.domain))
+            print(f"{'BLOCK' if result.block else 'ALLOW'}  score={result.confidence:.2f}  "
+                  f"images={'on' if scanner.images else 'off'}\n{result.reason}")
         elif args.command == "update-lists":
             from xlocks.cli import lists
 

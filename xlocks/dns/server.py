@@ -19,6 +19,9 @@ log = logging.getLogger("xlocks.dns")
 # Firefox turns off its automatic DNS-over-HTTPS when this name does not resolve.
 DOH_CANARY = "use-application-dns.net"
 MAX_INFLIGHT = 256
+CACHE_MAX_TTL = 300
+PENDING_EVERY = 300
+SCAN_QTYPES = {wire.TYPE_A, wire.TYPE_AAAA, 65}  # address and HTTPS lookups
 
 
 def _checkable_name(name: str) -> str:
@@ -43,6 +46,9 @@ class DNSService:
         self._udp: asyncio.DatagramTransport | None = None
         self._tcp: asyncio.Server | None = None
         self._last_logged: dict[tuple[str, str], float] = {}
+        self._cache: dict[tuple, tuple[float, bytes]] = {}
+        self._pending: dict[str, float] = {}
+        self.scanner = None  # set by the runner when dns_scan is on
         self.port = config.dns_port
 
     def client_allowed(self, address: str) -> bool:
@@ -67,18 +73,58 @@ class DNSService:
                 return wire.reply(query, wire.RCODE_NXDOMAIN)
             if host := _checkable_name(query.name):
                 decision = self.store.decide(host)
+                if (decision.action == "UNKNOWN" and self.scanner is not None
+                        and query.qtype in SCAN_QTYPES):
+                    await self.scanner.ensure(host, self.config.dns_scan_wait)
+                    decision = self.store.decide(host)
+                if decision.action == "UNKNOWN" and query.qtype in SCAN_QTYPES:
+                    self._mark_pending(host, client)
                 if decision.action == "BLOCK":
                     response = wire.sinkhole_reply(query, self.config.block_mode)
                     self._log_block(host, client, decision, started)
                     return response
-        try:
-            async with self._slots:
-                response = await asyncio.to_thread(self.forwarder.resolve, query, packet, tcp)
-        except OSError:
-            return wire.reply(query, wire.RCODE_SERVFAIL)
+        key = (query.name, query.qtype, query.qclass)
+        response = self._cache_get(key, query.txid)
+        if response is None:
+            try:
+                async with self._slots:
+                    response = await asyncio.to_thread(
+                        self.forwarder.resolve, query, packet, tcp)
+            except OSError:
+                return wire.reply(query, wire.RCODE_SERVFAIL)
+            self._cache_put(key, response)
         if not tcp and len(response) > query.udp_size:
             return wire.reply(query, truncated=True)  # client retries over TCP
         return response
+
+    def _cache_get(self, key: tuple, txid: int) -> bytes | None:
+        entry = self._cache.get(key)
+        if entry is None:
+            return None
+        if time.monotonic() >= entry[0]:
+            del self._cache[key]
+            return None
+        return struct.pack("!H", txid) + entry[1][2:]
+
+    def _cache_put(self, key: tuple, response: bytes) -> None:
+        """Remember successful answers briefly. Blocking is decided before the cache is read."""
+        ttl = wire.min_ttl(response)
+        if ttl is None or response[2] & 0x02:  # no answers, or truncated
+            return
+        if len(self._cache) >= self.config.dns_cache_max:
+            self._cache.pop(next(iter(self._cache)))
+        self._cache[key] = (time.monotonic() + min(max(ttl, 10), CACHE_MAX_TTL), response)
+
+    def _mark_pending(self, host: str, client: str) -> None:
+        """Record that an unknown site was looked up; the proxy will inspect it when visited."""
+        now = time.monotonic()
+        if now - self._pending.get(host, -PENDING_EVERY) < PENDING_EVERY:
+            return
+        if len(self._pending) > 4000:
+            self._pending.clear()
+        self._pending[host] = now
+        self.store.log_event("dns", host, "PENDING", client=client,
+                             reason="unknown site: the proxy will inspect it when visited")
 
     def _log_block(self, host, client, decision, started) -> None:
         key, now = (host, client), time.monotonic()

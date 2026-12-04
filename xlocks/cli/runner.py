@@ -77,6 +77,12 @@ async def serve(config: Config, config_path: str | None = None) -> None:
     web = _WebServer(uvicorn.Config(
         create_app(config, store), host=config.web_host, port=config.web_port,
         log_level="warning", access_log=False))
+    scan_service = None
+    if config.dns_scan:
+        from xlocks.scanner.service import ScanService, build_scanner
+
+        scan_service = dns.scanner = ScanService(
+            config, store, build_scanner(config, store, dns.forwarder))
     await dns.start()
     loop = asyncio.get_running_loop()
     for signum in (signal.SIGINT, signal.SIGTERM):
@@ -117,6 +123,8 @@ async def serve(config: Config, config_path: str | None = None) -> None:
                 await asyncio.wait_for(proxy.wait(), 5)
             except TimeoutError:
                 proxy.kill()
+        if scan_service:
+            await scan_service.stop()
         await dns.stop()
         config.pid_path.unlink(missing_ok=True)
         store.close()

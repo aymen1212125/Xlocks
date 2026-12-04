@@ -113,7 +113,8 @@ def create_app(config: Config, store: Store, token: str | None = None) -> Starle
         return JSONResponse(snapshot())
 
     async def events(request):
-        return JSONResponse(store.events(int(request.query_params.get("limit", "100"))))
+        return JSONResponse(store.events(int(request.query_params.get("limit", "100")),
+                                         request.query_params.get("exclude")))
 
     async def rules(request):
         if request.method == "GET":

@@ -18,5 +18,5 @@ form{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
 .scroll{overflow:auto;max-height:420px}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
-.BLOCK{color:var(--bad);font-weight:600}.ALLOW{color:var(--ok);font-weight:600}
+.PENDING{color:var(--muted)}.BLOCK{color:var(--bad);font-weight:600}.ALLOW{color:var(--ok);font-weight:600}
 #error{color:var(--bad)}

@@ -1,0 +1,13 @@
+# Server PC on your LAN. Copy to ~/.xlocks/config.toml, replace the addresses.
+dns_host = "192.168.1.10"        # this PC's LAN address (give it a fixed IP or DHCP reservation)
+dns_port = 53                    # devices cannot use another DNS port
+proxy_host = "192.168.1.10"
+proxy_port = 8080
+web_host = "127.0.0.1"           # dashboard stays on the server itself
+
+# ONLY these devices may use the DNS server and the proxy (replace with your two devices)
+allowed_clients = ["127.0.0.1/32", "192.168.1.20/32", "192.168.1.21/32"]
+
+# Optional local model, chosen later with:  xlocks classifier ollama   |  llamacpp
+# ollama_model = "qwen2.5:1.5b"
+# llamacpp_url = "http://127.0.0.1:8081"

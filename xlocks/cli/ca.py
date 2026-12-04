@@ -10,6 +10,17 @@ from xlocks.core.config import Config
 SOURCE_NAME = "mitmproxy-ca-cert.pem"
 
 
+def generate(config: Config) -> Path:
+    """Create the root CA (private key + certificate) in the cert directory if missing."""
+    try:
+        from mitmproxy.certs import CertStore
+    except ImportError as exc:
+        raise RuntimeError("mitmproxy is not installed (pip install -e '.[proxy]')") from exc
+    config.ensure_dirs()
+    CertStore.from_store(config.cert_dir, "mitmproxy", 2048)
+    return config.cert_dir / SOURCE_NAME
+
+
 def export(config: Config, out: Path) -> list[Path]:
     source = config.cert_dir / SOURCE_NAME
     if not source.is_file():

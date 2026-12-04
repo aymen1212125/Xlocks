@@ -56,7 +56,7 @@ function showStatus(s) {
   }
   if (document.activeElement !== $("backend")) {
     $("backend").replaceChildren(...s.backends.map((name) =>
-      new Option(name === "ollama" ? "Ollama (" + s.ollama_model + ")" : "Heuristic (built in)", name)));
+      new Option(name === "heuristic" ? "Heuristic (built in)" : name + " (local LLM)", name)));
     $("backend").value = s.backend;
   }
 }
@@ -65,7 +65,7 @@ const override = (domain, action) => () => api("rules", "POST", { domain, action
 
 async function refresh() {
   showStatus(await api("status"));
-  const [events, rules] = await Promise.all([api("events?limit=100"), api("rules")]);
+  const [events, rules] = await Promise.all([api("events?limit=100" + ($("pending").checked ? "" : "&exclude=PENDING")), api("rules")]);
   $("events").replaceChildren(...events.map((e) => {
     const tr = row([
       [new Date(e.timestamp * 1000).toLocaleTimeString()], [e.domain], [e.verdict, e.verdict],

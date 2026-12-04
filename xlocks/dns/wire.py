@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 import struct
 from dataclasses import dataclass
 
@@ -111,3 +112,64 @@ def matches(query: Query, response: bytes) -> bool:
     except (DNSError, struct.error):
         return False
     return (name, qtype, qclass) == (query.name, query.qtype, query.qclass)
+
+
+def _skip_name(data: bytes, offset: int) -> int:
+    while True:
+        if offset >= len(data):
+            raise DNSError("truncated name")
+        length = data[offset]
+        if length == 0:
+            return offset + 1
+        if length & 0xC0 == 0xC0:
+            return offset + 2
+        offset += length + 1
+
+
+def min_ttl(response: bytes) -> int | None:
+    """Smallest TTL among the answer records, or None if there are no answers."""
+    if len(response) < 12:
+        return None
+    _, flags, questions, answers = struct.unpack_from("!4H", response)
+    if flags & 0xF or not answers:
+        return None
+    ttls: list[int] = []
+    try:
+        offset = 12
+        for _ in range(questions):
+            offset = _skip_name(response, offset) + 4
+        for _ in range(answers):
+            offset = _skip_name(response, offset)
+            _, _, ttl, length = struct.unpack_from("!HHIH", response, offset)
+            offset += 10 + length
+            ttls.append(ttl)
+    except (DNSError, struct.error):
+        return None
+    return min(ttls) if ttls else None
+
+
+def parse_addresses(response: bytes, qtype: int) -> list[str]:
+    """IP addresses of the requested type found in a DNS response (CNAMEs are skipped)."""
+    found: list[str] = []
+    if len(response) < 12:
+        return found
+    _, flags, questions, answers = struct.unpack_from("!4H", response)
+    if flags & 0xF:
+        return found
+    try:
+        offset = 12
+        for _ in range(questions):
+            offset = _skip_name(response, offset) + 4
+        for _ in range(answers):
+            offset = _skip_name(response, offset)
+            rtype, _, _, length = struct.unpack_from("!HHIH", response, offset)
+            offset += 10
+            data = response[offset:offset + length]
+            offset += length
+            if rtype == qtype == TYPE_A and length == 4:
+                found.append(socket.inet_ntoa(data))
+            elif rtype == qtype == TYPE_AAAA and length == 16:
+                found.append(socket.inet_ntop(socket.AF_INET6, data))
+    except (DNSError, struct.error):
+        pass
+    return found

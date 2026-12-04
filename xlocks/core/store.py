@@ -21,7 +21,7 @@ log = logging.getLogger("xlocks.store")
 
 MODES = ("ON", "PAUSED", "OFF")
 ACTIONS = ("ALLOW", "BLOCK", "BYPASS")
-BACKENDS = ("heuristic", "ollama")
+BACKENDS = ("heuristic", "ollama", "llamacpp")
 DEFAULT_THRESHOLD = 0.80
 MAX_EVENTS = 5000
 BYPASS_FILE = Path(__file__).with_name("bypass.txt")
@@ -277,9 +277,12 @@ class Store:
         except sqlite3.Error:
             log.warning("could not record event", exc_info=True)
 
-    def events(self, limit: int = 100) -> list[dict]:
-        return self._rows("SELECT * FROM events ORDER BY id DESC LIMIT ?",
-                          (max(1, min(limit, 500)),))
+    def events(self, limit: int = 100, exclude: str | None = None) -> list[dict]:
+        limit = max(1, min(limit, 500))
+        if exclude:
+            return self._rows("SELECT * FROM events WHERE verdict != ? ORDER BY id DESC LIMIT ?",
+                              (exclude, limit))
+        return self._rows("SELECT * FROM events ORDER BY id DESC LIMIT ?", (limit,))
 
     def _rows(self, query: str, args: tuple = ()) -> list[dict]:
         with self._lock:

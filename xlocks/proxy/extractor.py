@@ -9,6 +9,7 @@ from html.parser import HTMLParser
 MAX_HTML_CHARS = 600_000
 MAX_TEXT = 1500
 MAX_IMAGES = 30
+_HEADINGS = {"h1", "h2", "h3"}
 _SKIP = {"script", "style", "noscript", "template", "svg"}
 
 
@@ -19,6 +20,7 @@ class PageSignals:
     title: str = ""
     description: str = ""
     keywords: str = ""
+    headings: str = ""
     rating: str = ""
     opengraph: dict[str, str] = field(default_factory=dict)
     text: str = ""
@@ -33,6 +35,9 @@ class _Extractor(HTMLParser):
         self.skip: str | None = None
         self.in_title = False
         self.title: list[str] = []
+        self.in_heading = False
+        self.headings: list[str] = []
+        self.heading_length = 0
         self.chunks: list[str] = []
         self.length = 0
 
@@ -44,15 +49,19 @@ class _Extractor(HTMLParser):
             self.skip = tag
         elif tag == "title":
             self.in_title = True
+        elif tag in _HEADINGS:
+            self.in_heading = True
         elif tag == "meta":
             self._meta(values)
         elif tag == "img":
             if (alt := values.get("alt", "").strip()) and len(self.signals.image_alts) < MAX_IMAGES:
                 self.signals.image_alts.append(alt[:120])
-            source = values.get("src", "").strip()
+            source = next((values[k].strip() for k in (
+                "src", "data-src", "data-original", "data-lazy-src") if values.get(k, "").strip()
+                and not values[k].strip().startswith("data:")), "")
             if source and not source.startswith("data:") \
                     and len(self.signals.image_urls) < MAX_IMAGES:
-                self.signals.image_urls.append(source[:200])
+                self.signals.image_urls.append(source[:400])
 
     def _meta(self, values):
         name = values.get("name", "").lower()
@@ -70,13 +79,22 @@ class _Extractor(HTMLParser):
             self.skip = None
         elif tag == "title":
             self.in_title = False
+        elif tag in _HEADINGS:
+            self.in_heading = False
 
     def handle_data(self, data):
         if self.skip:
             return
         if self.in_title:
             self.title.append(data)
-        elif self.length < MAX_TEXT and (clean := " ".join(data.split())):
+            return
+        clean = " ".join(data.split())
+        if not clean:
+            return
+        if self.in_heading and self.heading_length < 500:
+            self.headings.append(clean)
+            self.heading_length += len(clean) + 1
+        if self.length < MAX_TEXT:
             self.chunks.append(clean)
             self.length += len(clean) + 1
 
@@ -90,5 +108,6 @@ def extract(html: str, domain: str, path: str = "/") -> PageSignals:
     except (AssertionError, ValueError):
         pass  # malformed markup: keep what was parsed
     signals.title = re.sub(r"\s+", " ", "".join(parser.title)).strip()[:300]
+    signals.headings = " | ".join(parser.headings)[:500]
     signals.text = " ".join(parser.chunks)[:MAX_TEXT]
     return signals

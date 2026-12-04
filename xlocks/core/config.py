@@ -49,6 +49,24 @@ class Config:
     ollama_timeout: float = 20.0
 
     refresh_interval: float = 0.5
+    dns_cache_max: int = 4096
+
+    # llama.cpp server (OpenAI-compatible API); 8081 because the proxy uses 8080
+    llamacpp_url: str = "http://127.0.0.1:8081"
+    llamacpp_model: str = "local"
+    llamacpp_timeout: float = 20.0
+
+    # Server-side scanning of unknown sites at DNS time (works for every device, no certificates)
+    dns_scan: bool = False  # opt-in: not part of the manual per-device design
+    dns_scan_wait: float = 6.0  # seconds a first lookup is held for a verdict; 0 = never wait
+    scan_timeout: float = 6.0
+    scan_concurrency: int = 4
+    scan_max_images: int = 8
+    scan_max_page_bytes: int = 1_000_000
+    scan_max_image_bytes: int = 3_000_000
+    scan_user_agent: str = "Mozilla/5.0 (X11; Linux x86_64) Xlocks-scanner"
+    image_backend: str = "auto"  # "auto", "timm" or "none"
+    image_model: str = "Marqo/nsfw-image-detection-384"
 
     @property
     def db_path(self) -> Path:
@@ -115,6 +133,8 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         raise ValueError("block_mode must be zero_ip or nxdomain")
     if config.learn_scope not in {"host", "root"}:
         raise ValueError("learn_scope must be host or root")
+    if config.image_backend not in {"auto", "timm", "none"}:
+        raise ValueError("image_backend must be auto, timm or none")
     if config.proxy_mode not in {"regular", "transparent"}:
         raise ValueError("proxy_mode must be regular or transparent")
     return config

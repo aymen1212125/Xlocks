@@ -45,6 +45,7 @@ xlocks/
   web/         dashboard API and static page
   cli/         the xlocks command, process runner, list import, CA export
 tests/  examples/  scripts/transparent.sh
+scripts/{windows,android}/  config.lan.example.toml
 setup.sh  Makefile  Dockerfile  docker-compose.yml  config.example.toml
 ```
 
@@ -121,7 +122,72 @@ writes only the **public** certificate to `ca-export/`. Never copy or share anyt
 - **iOS:** open the `.cer`, install the profile, then enable it under Settings > General > About >
   Certificate Trust Settings. Pinned apps will still fail.
 
-## Using it on a LAN
+## Your setup: server PC + Windows 11 laptop + Android phone
+
+The router is not touched. Only the devices you configure by hand are filtered; everything else on the
+network behaves as before. Replace `192.168.1.10` with the server PC's LAN address.
+
+### The five stages
+
+| # | Stage | Code | What it does |
+|---|---|---|---|
+| 1 | DNS responder | `dns/` | UDP/TCP port 53. Blocked names get `0.0.0.0` (or NXDOMAIN). Other answers are cached in memory for up to 5 minutes. Unknown sites are resolved normally and shown as *PENDING* in the dashboard (tick "Show unknown-site lookups"). |
+| 2 | Explicit proxy | `proxy/addon.py` | mitmproxy with the generated root CA. Passthrough list, then a verdict cache (ALLOW/BLOCK with TTL) in SQLite. |
+| 3 | Inspection | `proxy/inspector.py`, `extractor.py` | URL pre-check, then title, meta tags, headings and about 1,500 characters of visible text. |
+| 4 | Classifier | `classifier/` | Built-in keyword scorer, or a local LLM through Ollama or llama.cpp, with a configurable threshold. |
+| 5 | Enforcement | `proxy/blockpage.py`, `core/store.py`, `web/`, `cli/` | Block page, persistent verdicts (repeat visits skip the classifier), ON/OFF/PAUSED switch, status CLI and dashboard. |
+
+**URL pre-check.** The path and query are scored before anything is fetched, but only two or more explicit
+words block (`/free-porn-xxx-videos`). One word (`?q=porn`), opaque IDs (`/p/Cx92kL`), numeric IDs and `#fragments`
+(never sent to a server) pass untouched. It blocks that request only and never teaches a verdict.
+
+**Important: with an explicit proxy, the browser does not use DNS for web pages.** It hands the host name to
+the proxy, and the server PC looks it up. So for the laptop's and phone's browsing, the **proxy** enforces the
+blocklists and the AI; the DNS stage covers everything that does not use the proxy (apps, other programs) and
+shows which unknown sites devices look up.
+
+### 1. Server PC (a real Linux machine, not WSL)
+
+```bash
+./setup.sh && source .venv/bin/activate
+cp config.lan.example.toml ~/.xlocks/config.toml   # edit the addresses and allowed_clients
+xlocks init-ca                                      # generates the root CA
+xlocks export-ca                                    # writes ca-export/xlocks-ca.crt (public part only)
+sudo scripts/install-service.sh                     # starts on boot, may use port 53
+xlocks status
+```
+`allowed_clients` lists the only devices that may use the DNS server and the proxy. Give the laptop and phone
+fixed addresses (a DHCP reservation in the router is not "touching" its DNS settings). Ubuntu's own resolver
+listens on `127.0.0.53`, so binding to the LAN address avoids a port clash. Open the dashboard on the server
+(`xlocks dashboard-url`).
+
+### 2. Windows 11 laptop
+Copy `xlocks-ca.crt` and `scripts/windows/xlocks-client.ps1` to the laptop, then in an **Administrator** PowerShell:
+```powershell
+.\xlocks-client.ps1 -Action on -Server 192.168.1.10 -CaFile .\xlocks-ca.crt
+.\xlocks-client.ps1 -Action off      # undo; run it BEFORE shutting the server down
+```
+It installs the certificate for your user, sets the system proxy and the Wi-Fi/Ethernet DNS server.
+
+### 3. Android phone
+1. Install the certificate: Settings > Security > Encryption & credentials > Install a certificate > CA certificate.
+2. Wi-Fi > your network > edit > IP settings: Static, DNS 1 = `192.168.1.10` (Android cannot script this).
+3. In Termux with Shizuku's `rish` (see the header of the script): `scripts/android/xlocks-android.sh on 192.168.1.10`
+   sets the Wi-Fi-wide proxy and turns Private DNS off; `... off` undoes it.
+
+Chrome and Brave accept user-installed certificates; **many native apps do not and will fail** over the proxy
+(out of scope; remove the proxy for them). The scripts for Windows and Android have not been tested on real devices.
+
+### Optional local LLM
+```bash
+xlocks classifier ollama --threshold 0.85      # or: llamacpp (llama-server on port 8081)
+xlocks classifier heuristic                    # back to the built-in scorer
+```
+Obvious keyword hits are still blocked without asking the model; if the model is down, the keyword scorer answers.
+The LLM reads text only. An optional server-side scanner that also looks at images exists (`dns_scan = true`,
+needs `torch`, `timm`, `pillow`), but it is off by default and not part of this design.
+
+## More on LANs
 
 Give the machine a fixed IP. Put this in `~/.xlocks/config.toml` (see `config.example.toml`):
 
@@ -171,7 +237,8 @@ rather than the client allowlist.
 | `allow`, `block`, `bypass`, `unrule`, `check` `DOMAIN` | manage and explain rules |
 | `scan FILE [--url URL]` | test the classifier on saved HTML |
 | `update-lists [--file F --name N]` | download or import blocklists (not automatic; rerun periodically) |
-| `export-ca`, `dashboard-url` | certificate and dashboard sign-in |
+| `init-ca`, `export-ca`, `dashboard-url` | create and export the certificate; dashboard sign-in |
+| `classifier [heuristic\|ollama\|llamacpp] [--threshold X]` | choose the classifier |
 
 **`toggle off` and `stop` differ.** `off` keeps DNS and proxy running and stops filtering. `stop` shuts
 them down, so devices still pointing at Xlocks lose connectivity. `paused --minutes N` turns itself back
@@ -184,7 +251,7 @@ domain, path, title, meta tags, text and image alt text/URLs, plus self-rating l
 milliseconds. It is **not a trained model**, its score is not a probability, and its accuracy has not been
 measured on a real dataset. It will miss image-only sites and other languages, and can misjudge pages.
 
-**Ollama (optional, later).**
+**Local LLM (optional): Ollama or llama.cpp.**
 ```bash
 curl -fsSL https://ollama.com/install.sh | sh    # review remote scripts before running them
 ollama pull qwen2.5:1.5b
@@ -215,7 +282,7 @@ host that later changes is not re-checked until then.
   Turn on SafeSearch too.
 - Malware and phishing protection comes from the malware blocklist. The heuristic does not detect them.
 - If classification itself fails, the page is allowed (fail-open).
-- DNS answers are not cached, CNAME targets are not checked, and DNSSEC is left to the upstream.
+- DNS answers are cached in memory for at most 5 minutes; CNAME targets are not checked, and DNSSEC is left to the upstream.
 - The proxy checks where a name resolves before connecting, but a DNS record that changes between the
   check and the connection (DNS rebinding) could get past that check.
 

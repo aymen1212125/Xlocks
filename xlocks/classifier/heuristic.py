@@ -55,7 +55,8 @@ class HeuristicClassifier:
 
         fields = [  # (weight, text)
             (2.5, page.title),
-            (2.0, " ".join([page.description, page.keywords, *page.opengraph.values()])),
+            (2.0, page.headings),
+        (2.0, " ".join([page.description, page.keywords, *page.opengraph.values()])),
             (1.5, re.sub(r"[-_/.+]+", " ", page.path)),
             (1.0, page.text),
             (1.0, " ".join(page.image_alts)),

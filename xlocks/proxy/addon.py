@@ -71,6 +71,8 @@ class XlocksAddon:
             if block := self.inspector.check_request(name, _client(flow)):
                 flow.response = _block_response(block)
                 return
+        if block := self.inspector.check_url(identity[0], flow.request.path, _client(flow)):
+            flow.response = _block_response(block)
 
     def responseheaders(self, flow: http.HTTPFlow) -> None:
         flow.response.headers.pop("alt-svc", None)  # do not advertise HTTP/3 (QUIC)
